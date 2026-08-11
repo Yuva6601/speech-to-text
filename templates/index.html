@@ -1,0 +1,834 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Signal — Live Voice to Text</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Noto+Sans+Tamil:wght@400;500&family=Noto+Sans+Devanagari:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg-deep:#15110D;
+    --bg-panel:#1E1812;
+    --bg-panel-raised:#241C15;
+    --border-subtle:rgba(245,239,230,.09);
+    --border-strong:rgba(245,239,230,.16);
+    --signal:#FF6B35;
+    --signal-dim:rgba(255,107,53,.32);
+    --cool:#4FD8E0;
+    --cool-dim:rgba(79,216,224,.28);
+    --text-primary:#F5EFE6;
+    --text-muted:#9B948A;
+    --text-faint:#6B655C;
+    --danger:#FF5470;
+    --radius-lg:20px;
+    --radius-md:12px;
+    --radius-sm:8px;
+    --font-display:'Space Grotesk',sans-serif;
+    --font-body:'IBM Plex Sans',sans-serif;
+    --font-mono:'IBM Plex Mono',monospace;
+    --font-transcript:'IBM Plex Sans','Noto Sans Tamil','Noto Sans Devanagari',sans-serif;
+  }
+
+  *{box-sizing:border-box;}
+
+  body{
+    margin:0;
+    min-height:100vh;
+    background:
+      radial-gradient(circle at 20% -10%, rgba(255,107,53,.08), transparent 45%),
+      radial-gradient(circle at 90% 110%, rgba(79,216,224,.06), transparent 40%),
+      var(--bg-deep);
+    color:var(--text-primary);
+    font-family:var(--font-body);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    padding:32px 16px;
+  }
+
+  .console{
+    width:100%;
+    max-width:560px;
+    background:var(--bg-panel);
+    border:1px solid var(--border-subtle);
+    border-radius:var(--radius-lg);
+    padding:28px 26px 22px;
+    box-shadow:0 30px 60px -20px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.03);
+    position:relative;
+    overflow:hidden;
+  }
+
+  .console::before{
+    content:"";
+    position:absolute;
+    inset:0;
+    background-image:radial-gradient(rgba(245,239,230,.035) 1px, transparent 1px);
+    background-size:14px 14px;
+    pointer-events:none;
+    mask-image:linear-gradient(to bottom, black, transparent 70%);
+  }
+
+  header{
+    display:flex;
+    align-items:flex-start;
+    justify-content:space-between;
+    gap:12px;
+    position:relative;
+    z-index:1;
+  }
+
+  .eyebrow{
+    font-family:var(--font-mono);
+    font-size:11px;
+    letter-spacing:.14em;
+    color:var(--text-faint);
+    text-transform:uppercase;
+    margin:0 0 6px;
+  }
+
+  h1{
+    font-family:var(--font-display);
+    font-size:22px;
+    font-weight:600;
+    margin:0;
+    letter-spacing:-.01em;
+  }
+
+  .status-pill{
+    display:flex;
+    align-items:center;
+    gap:7px;
+    font-family:var(--font-mono);
+    font-size:11px;
+    letter-spacing:.08em;
+    text-transform:uppercase;
+    color:var(--text-muted);
+    background:var(--bg-panel-raised);
+    border:1px solid var(--border-subtle);
+    padding:7px 12px;
+    border-radius:999px;
+    white-space:nowrap;
+    flex-shrink:0;
+  }
+
+  .status-dot{
+    width:7px;height:7px;border-radius:50%;
+    background:var(--text-faint);
+    transition:background .2s;
+  }
+  .status-dot.live{
+    background:var(--signal);
+    box-shadow:0 0 0 0 var(--signal-dim);
+    animation:dotpulse 1.6s ease-out infinite;
+  }
+  .status-dot.error{ background:var(--danger); }
+
+  @keyframes dotpulse{
+    0%{box-shadow:0 0 0 0 var(--signal-dim);}
+    70%{box-shadow:0 0 0 8px rgba(255,107,53,0);}
+    100%{box-shadow:0 0 0 0 rgba(255,107,53,0);}
+  }
+
+  .stage{
+    position:relative;
+    z-index:1;
+    margin-top:26px;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+  }
+
+  canvas#wave{
+    width:100%;
+    height:72px;
+    display:block;
+  }
+
+  .mic-wrap{
+    position:relative;
+    margin-top:6px;
+    width:96px;
+    height:96px;
+  }
+
+  .mic-ring{
+    position:absolute;
+    inset:0;
+    border-radius:50%;
+    border:1px solid var(--signal-dim);
+    opacity:0;
+  }
+  .mic-wrap.listening .mic-ring{
+    animation:ringpulse 1.8s ease-out infinite;
+  }
+  .mic-wrap.listening .mic-ring.r2{ animation-delay:.5s; }
+  .mic-wrap.listening .mic-ring.r3{ animation-delay:1s; }
+
+  @keyframes ringpulse{
+    0%{ transform:scale(.85); opacity:.7; }
+    100%{ transform:scale(1.55); opacity:0; }
+  }
+
+  #micBtn{
+    position:absolute;
+    inset:0;
+    border-radius:50%;
+    border:1px solid var(--border-strong);
+    background:linear-gradient(180deg, var(--bg-panel-raised), var(--bg-panel));
+    color:var(--text-primary);
+    cursor:pointer;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    transition:border-color .2s, background .2s, transform .15s;
+  }
+  #micBtn:hover{ border-color:var(--signal-dim); transform:translateY(-1px); }
+  #micBtn:active{ transform:translateY(0); }
+  #micBtn.listening{
+    background:linear-gradient(180deg, var(--signal), #E85A2A);
+    border-color:var(--signal);
+  }
+  #micBtn.listening svg{ color:var(--bg-deep); }
+  #micBtn svg{ width:30px; height:30px; color:var(--signal); transition:color .2s; }
+  #micBtn.listening svg{ color:var(--bg-deep); }
+  #micBtn:disabled{ opacity:.4; cursor:not-allowed; }
+
+  .mic-label{
+    margin-top:14px;
+    font-family:var(--font-mono);
+    font-size:12px;
+    letter-spacing:.06em;
+    color:var(--text-muted);
+    text-align:center;
+    min-height:16px;
+  }
+
+  .langs{
+    margin-top:22px;
+    display:flex;
+    gap:6px;
+    background:var(--bg-panel-raised);
+    border:1px solid var(--border-subtle);
+    border-radius:999px;
+    padding:4px;
+    position:relative;
+    z-index:1;
+  }
+
+  .lang-btn{
+    flex:1;
+    font-family:var(--font-body);
+    font-size:13px;
+    font-weight:500;
+    padding:9px 10px;
+    border-radius:999px;
+    border:none;
+    background:transparent;
+    color:var(--text-muted);
+    cursor:pointer;
+    transition:background .2s, color .2s;
+  }
+  .lang-btn.active{
+    background:var(--cool);
+    color:#0C2528;
+  }
+  .lang-btn:disabled{ cursor:not-allowed; opacity:.5; }
+
+  .transcript-panel{
+    margin-top:20px;
+    background:var(--bg-panel-raised);
+    border:1px solid var(--border-subtle);
+    border-radius:var(--radius-md);
+    padding:18px 18px 14px;
+    position:relative;
+    z-index:1;
+  }
+
+  .transcript-label{
+    font-family:var(--font-mono);
+    font-size:10px;
+    letter-spacing:.12em;
+    text-transform:uppercase;
+    color:var(--text-faint);
+    margin-bottom:10px;
+  }
+
+  #transcript{
+    font-family:var(--font-transcript);
+    font-size:16px;
+    line-height:1.6;
+    min-height:120px;
+    max-height:260px;
+    overflow-y:auto;
+    white-space:pre-wrap;
+    word-break:break-word;
+  }
+  #transcript .final{ color:var(--text-primary); }
+  #transcript .interim{ color:var(--text-faint); font-style:italic; }
+  #transcript .placeholder{ color:var(--text-faint); font-style:italic; }
+  #transcript .cursor{
+    display:inline-block;
+    width:2px;
+    background:var(--cool);
+    margin-left:1px;
+    animation:blink 1s step-end infinite;
+  }
+  @keyframes blink{ 50%{ opacity:0; } }
+
+  .meta-row{
+    margin-top:12px;
+    padding-top:12px;
+    border-top:1px solid var(--border-subtle);
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:10px;
+    flex-wrap:wrap;
+  }
+
+  .counts{
+    font-family:var(--font-mono);
+    font-size:11px;
+    color:var(--text-faint);
+    letter-spacing:.03em;
+  }
+  .counts span{ color:var(--text-muted); }
+
+  .actions{ display:flex; gap:8px; }
+
+  .action-btn{
+    font-family:var(--font-body);
+    font-size:12px;
+    font-weight:500;
+    padding:7px 13px;
+    border-radius:var(--radius-sm);
+    border:1px solid var(--border-subtle);
+    background:transparent;
+    color:var(--text-muted);
+    cursor:pointer;
+    transition:border-color .2s, color .2s, background .2s;
+  }
+  .action-btn:hover{ border-color:var(--border-strong); color:var(--text-primary); }
+  .action-btn:disabled{ opacity:.4; cursor:not-allowed; }
+
+  .hint{
+    margin-top:16px;
+    font-family:var(--font-mono);
+    font-size:11px;
+    color:var(--text-faint);
+    text-align:center;
+    position:relative;
+    z-index:1;
+  }
+
+  button:focus-visible, .lang-btn:focus-visible{
+    outline:2px solid var(--cool);
+    outline-offset:3px;
+  }
+
+  @media (max-width:420px){
+    .console{ padding:22px 18px 18px; }
+    h1{ font-size:19px; }
+    .lang-btn{ font-size:12px; padding:9px 6px; }
+  }
+
+  @media (prefers-reduced-motion: reduce){
+    .status-dot.live{ animation:none; }
+    .mic-wrap.listening .mic-ring{ animation:none; opacity:.3; transform:scale(1); }
+    #transcript .cursor{ animation:none; opacity:1; }
+  }
+</style>
+</head>
+<body>
+
+<div class="console">
+  <header>
+    <div>
+      <p class="eyebrow">Signal // Voice&nbsp;to&nbsp;Text</p>
+      <h1>Live Transcription</h1>
+    </div>
+    <div class="status-pill">
+      <span class="status-dot" id="statusDot"></span>
+      <span id="statusText">Idle</span>
+    </div>
+  </header>
+
+  <div class="stage">
+    <canvas id="wave" width="600" height="72"></canvas>
+
+    <div class="mic-wrap" id="micWrap">
+      <span class="mic-ring r1"></span>
+      <span class="mic-ring r2"></span>
+      <span class="mic-ring r3"></span>
+      <button id="micBtn" type="button" aria-pressed="false" aria-label="Start listening">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/>
+          <path d="M19 10v1a7 7 0 0 1-14 0v-1"/>
+          <line x1="12" y1="18" x2="12" y2="22"/>
+          <line x1="8" y1="22" x2="16" y2="22"/>
+        </svg>
+      </button>
+    </div>
+    <p class="mic-label" id="micLabel">Tap to start listening</p>
+  </div>
+
+  <div class="langs" role="group" aria-label="Recognition language">
+    <button class="lang-btn active" data-lang="ta-IN" type="button" aria-pressed="true">தமிழ்</button>
+    <button class="lang-btn" data-lang="en-US" type="button" aria-pressed="false">English</button>
+    <button class="lang-btn" data-lang="hi-IN" type="button" aria-pressed="false">हिन्दी</button>
+  </div>
+
+  <div class="transcript-panel">
+    <p class="transcript-label">Transcript</p>
+    <div id="transcript" aria-live="polite">
+      <span class="placeholder">Your words will show up here as you speak…</span>
+    </div>
+    <div class="meta-row">
+      <div class="counts"><span id="wordCount">0</span> words · <span id="charCount">0</span> chars</div>
+      <div class="actions">
+        <button class="action-btn" id="copyBtn" type="button">Copy</button>
+        <button class="action-btn" id="clearBtn" type="button">Clear</button>
+      </div>
+    </div>
+  </div>
+
+  <p class="hint" id="hint">Runs entirely in your browser — nothing is uploaded. Works best in Chrome.</p>
+</div>
+
+<script>
+(function(){
+  const micBtn = document.getElementById('micBtn');
+  const micWrap = document.getElementById('micWrap');
+  const micLabel = document.getElementById('micLabel');
+  const statusDot = document.getElementById('statusDot');
+  const statusText = document.getElementById('statusText');
+  const transcriptDiv = document.getElementById('transcript');
+  // Global variables to hold references, initialized below
+  let wordCountEl, charCountEl;
+
+  // ... (inside script)
+  // Initialize elements
+  wordCountEl = document.getElementById('wordCount');
+  charCountEl = document.getElementById('charCount');
+  const copyBtn = document.getElementById('copyBtn');
+  const clearBtn = document.getElementById('clearBtn');
+  const langBtns = document.querySelectorAll('.lang-btn');
+  const canvas = document.getElementById('wave');
+  const ctx = canvas.getContext('2d');
+  const hint = document.getElementById('hint');
+
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  let currentLang = 'ta-IN';
+  let isListening = false;
+  let finalTranscript = '';
+
+  let recognition = null;
+  const SpeechRecognitionAPI = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+  if (!SpeechRecognitionAPI) {
+    statusText.textContent = 'Unsupported';
+    statusDot.classList.add('error');
+    micLabel.textContent = 'Your browser does not support speech recognition.';
+    hint.textContent = 'Try the latest Chrome or Edge on desktop or Android.';
+    micBtn.disabled = true;
+    langBtns.forEach(b => b.disabled = true);
+  } else {
+    recognition = new SpeechRecognitionAPI();
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.lang = currentLang;
+
+    recognition.onstart = () => {
+      isListening = true;
+      micBtn.classList.add('listening');
+      micWrap.classList.add('listening');
+      micBtn.setAttribute('aria-pressed', 'true');
+      const t = translations[currentLang] || translations['en-US'];
+      micBtn.setAttribute('aria-label', t.stopListening || 'Stop listening');
+      micLabel.textContent = t.micListening;
+      statusText.textContent = t.statusLive;
+      statusDot.classList.remove('error');
+      statusDot.classList.add('live');
+      langBtns.forEach(b => b.disabled = true);
+      startVisualizer();
+    };
+
+    recognition.onerror = (event) => {
+      const t = translations[currentLang] || translations['en-US'];
+      const messages = {
+        'not-allowed': t.errMicDenied || 'Microphone access denied.',
+        'no-speech': t.errNoSpeech || 'No speech detected.',
+        'audio-capture': t.errNoMic || 'No microphone found.',
+        'network': t.errNetwork || 'Network issue.'
+      };
+      statusText.textContent = t.statusError;
+      statusDot.classList.remove('live');
+      statusDot.classList.add('error');
+      micLabel.textContent = messages[event.error] || ('Error: ' + event.error);
+    };
+
+    recognition.onend = () => {
+      isListening = false;
+      micBtn.classList.remove('listening');
+      micWrap.classList.remove('listening');
+      micBtn.setAttribute('aria-pressed', 'false');
+      const t = translations[currentLang] || translations['en-US'];
+      micBtn.setAttribute('aria-label', t.startListening || 'Start listening');
+      statusText.textContent = t.statusIdle;
+      statusDot.classList.remove('live', 'error');
+      micLabel.textContent = t.micIdle;
+      langBtns.forEach(b => b.disabled = false);
+      stopVisualizer();
+    };
+
+    recognition.onresult = (event) => {
+      let interimTranscript = '';
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const chunk = event.results[i][0].transcript;
+        if (event.results[i].isFinal) {
+          finalTranscript += chunk + ' ';
+        } else {
+          interimTranscript += chunk;
+        }
+      }
+      renderTranscript(interimTranscript);
+      updateCounts();
+    };
+
+    micBtn.addEventListener('click', () => {
+      if (isListening) {
+        recognition.stop();
+      } else {
+        recognition.lang = currentLang;
+        // Removed: finalTranscript = ''; (Keep text preserved)
+        statusDot.classList.remove('error');
+        try {
+          recognition.start();
+        } catch (e) { /* already started */ }
+      }
+    });
+  }
+
+  const translations = {
+    'en-US': {
+      title: 'Signal',
+      subtitle: 'Voice to Text',
+      eyebrow: 'Live Transcription',
+      statusIdle: 'Idle',
+      statusLive: 'Live',
+      statusError: 'Error',
+      micIdle: 'Tap to start listening',
+      micListening: 'Listening…',
+      startListening: 'Start listening',
+      stopListening: 'Stop listening',
+      transcriptTitle: 'Transcript',
+      placeholder: 'Your words will show up here as you speak…',
+      words: 'words',
+      chars: 'chars',
+      copy: 'Copy',
+      copied: 'Copied',
+      failed: 'Failed',
+      clear: 'Clear',
+      footer: 'Runs entirely in your browser — nothing is uploaded. Works best in Chrome.',
+      langTa: 'தமிழ்',
+      langEn: 'English',
+      langHi: 'हिन्दी',
+      languageGroup: 'Recognition language',
+      errMicDenied: 'Microphone access denied. Allow mic permissions and try again.',
+      errNoSpeech: 'No speech detected. Try again a bit closer to the mic.',
+      errNoMic: 'No microphone found on this device.',
+      errNetwork: 'Network issue reached the recognition service.'
+    },
+    'ta-IN': {
+      title: 'சிக்னல்',
+      subtitle: 'குரல் வழி உரை',
+      eyebrow: 'நேரலை உரைப்பதிவு',
+      statusIdle: 'செயலற்ற நிலை',
+      statusLive: 'நேரலையில்',
+      statusError: 'பிழை',
+      micIdle: 'கேட்கத் தொடங்கத் தட்டவும்',
+      micListening: 'கவனித்துக் கொண்டிருக்கிறது…',
+      startListening: 'கேட்கத் தொடங்கு',
+      stopListening: 'கேட்பதை நிறுத்து',
+      transcriptTitle: 'உரைப்பதிவு',
+      placeholder: 'நீங்கள் பேசும்போது உங்கள் வார்த்தைகள் இங்கே தோன்றும்…',
+      words: 'வார்த்தைகள்',
+      chars: 'எழுத்துக்கள்',
+      copy: 'நகலெடு',
+      copied: 'நகலெடுக்கப்பட்டது',
+      failed: 'தோல்வியடைந்தது',
+      clear: 'அழி',
+      footer: 'முழுவதும் உங்கள் உலாவியிலேயே இயங்குகிறது — எதுவும் பதிவேற்றப்படுவதில்லை. Chrome இல் சிறப்பாகச் செயல்படும்.',
+      langTa: 'தமிழ்',
+      langEn: 'ஆங்கிலம்',
+      langHi: 'இந்தி',
+      languageGroup: 'அங்கீகாரம் மொழி',
+      errMicDenied: 'மைக்கிரோஃபோன் அனுமதி மறுக்கப்பட்டது. அனுமதி வழங்கி மீண்டும் முயற்சிக்கவும்.',
+      errNoSpeech: 'பேச்சு எதுவும் கண்டறியப்படவில்லை. மைக்கிற்கு அருகில் பேசவும்.',
+      errNoMic: 'சாதனத்தில் மைக்கிரோஃபோன் எதுவும் கண்டறியப்படவில்லை.',
+      errNetwork: 'பிணைய பிரச்சனை ஏற்பட்டுள்ளது.'
+    },
+    'hi-IN': {
+      title: 'सिग्नल',
+      subtitle: 'वॉयस टू टेक्स्ट',
+      eyebrow: 'लाइव ट्रांसक्रिप्शन',
+      statusIdle: 'निष्क्रिय',
+      statusLive: 'लाइव',
+      statusError: 'त्रुटि',
+      micIdle: 'सुनने के लिए टैप करें',
+      micListening: 'सुन रहा हूँ…',
+      startListening: 'सुनना शुरू करें',
+      stopListening: 'सुनना बंद करें',
+      transcriptTitle: 'ट्रांसक्रिप्शन',
+      placeholder: 'बोलते समय आपके शब्द यहाँ दिखाई देंगे…',
+      words: 'शब्द',
+      chars: 'अक्षर',
+      copy: 'कॉपी',
+      copied: 'कॉपी हो गया',
+      failed: 'विफल',
+      clear: 'साफ करें',
+      footer: 'पूरी तरह से आपके ब्राउज़र में चलता है — कुछ भी अपलोड नहीं किया गया है। Chrome में सबसे अच्छा काम करता है।',
+      langTa: 'तमिल',
+      langEn: 'अंग्रेज़ी',
+      langHi: 'हिंदी',
+      languageGroup: 'पहचान भाषा',
+      errMicDenied: 'माइक की अनुमति नहीं मिली। अनुमति दें और पुनः प्रयास करें।',
+      errNoSpeech: 'कोई आवाज़ नहीं मिली। माइक के पास आकर बोलें।',
+      errNoMic: 'माइक नहीं मिला।',
+      errNetwork: 'नेटवर्क की समस्या।'
+    }
+  };
+
+  function updateUILanguage(lang) {
+    const t = translations[lang] || translations['en-US'];
+    document.title = t.title + ' — ' + t.subtitle;
+    document.documentElement.lang = lang.startsWith('ta') ? 'ta' : lang.startsWith('hi') ? 'hi' : 'en';
+    document.querySelector('.eyebrow').textContent = t.title + ' // ' + t.subtitle;
+    document.querySelector('h1').textContent = t.eyebrow;
+    document.querySelector('.transcript-label').textContent = t.transcriptTitle;
+    document.querySelector('.hint').textContent = t.footer;
+    document.querySelector('.langs').setAttribute('aria-label', t.languageGroup || 'Recognition language');
+    document.getElementById('copyBtn').textContent = t.copy;
+    document.getElementById('clearBtn').textContent = t.clear;
+    document.getElementById('statusText').textContent = isListening ? t.statusLive : t.statusIdle;
+    
+    // Update language buttons labels
+    langBtns.forEach(btn => {
+      const bLang = btn.dataset.lang;
+      if (bLang === 'ta-IN') btn.textContent = t.langTa;
+      else if (bLang === 'en-US') btn.textContent = t.langEn;
+      else if (bLang === 'hi-IN') btn.textContent = t.langHi;
+    });
+
+    // Mic label logic
+    if (!isListening) {
+      micLabel.textContent = t.micIdle;
+    } else {
+      micLabel.textContent = t.micListening;
+    }
+
+    micBtn.setAttribute('aria-label', isListening ? (t.stopListening || 'Stop listening') : (t.startListening || 'Start listening'));
+
+    // Placeholder in transcript
+    const placeholder = document.querySelector('.placeholder');
+    if (placeholder) {
+      placeholder.textContent = t.placeholder;
+    }
+
+    updateCounts();
+  }
+
+  langBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (currentLang === btn.dataset.lang) return;
+      
+      currentLang = btn.dataset.lang;
+      langBtns.forEach(b => {
+        b.classList.remove('active');
+        b.setAttribute('aria-pressed', 'false');
+      });
+      btn.classList.add('active');
+      btn.setAttribute('aria-pressed', 'true');
+
+      // Update the UI labels
+      updateUILanguage(currentLang);
+
+      if (isListening) {
+        recognition.stop();
+        setTimeout(() => {
+          if (!isListening) {
+            recognition.lang = currentLang;
+            recognition.start();
+          }
+        }, 300);
+      }
+    });
+  });
+
+  // Set initial language on load based on active button in HTML
+  window.addEventListener('DOMContentLoaded', () => {
+    const activeBtn = document.querySelector('.lang-btn.active');
+    if (activeBtn) {
+      currentLang = activeBtn.dataset.lang;
+    } else {
+      currentLang = 'ta-IN';
+    }
+    updateUILanguage(currentLang);
+  });
+
+  function renderTranscript(interim) {
+    if (!finalTranscript && !interim) {
+      const t = translations[currentLang] || translations['en-US'];
+      transcriptDiv.innerHTML = '<span class="placeholder">' + t.placeholder + '</span>';
+      return;
+    }
+    const finalHtml = finalTranscript ? '<span class="final">' + escapeHtml(finalTranscript) + '</span>' : '';
+    const interimHtml = interim ? '<span class="interim">' + escapeHtml(interim) + '</span>' : '';
+    const cursor = isListening ? '<span class="cursor">&nbsp;</span>' : '';
+    transcriptDiv.innerHTML = finalHtml + interimHtml + cursor;
+    transcriptDiv.scrollTop = transcriptDiv.scrollHeight;
+  }
+
+  function escapeHtml(str) {
+    const div = document.createElement('div');
+    div.textContent = str;
+    return div.innerHTML;
+  }
+
+  function updateCounts() {
+    const trimmed = finalTranscript.trim();
+    const words = trimmed.length ? trimmed.split(/\s+/).length : 0;
+    
+    // Update labels in case they were changed
+    const t = translations[currentLang] || translations['en-US'];
+    const countsDiv = document.querySelector('.counts');
+    countsDiv.innerHTML = 
+      `<span id="wordCount">${words}</span> ${t.words} · <span id="charCount">${trimmed.length}</span> ${t.chars}`;
+    
+    // Re-bind elements so they continue to work
+    wordCountEl = document.getElementById('wordCount');
+    charCountEl = document.getElementById('charCount');
+  }
+
+  copyBtn.addEventListener('click', async () => {
+    const text = finalTranscript.trim();
+    if (!text) return;
+    const t = translations[currentLang] || translations['en-US'];
+    try {
+      await navigator.clipboard.writeText(text);
+      copyBtn.textContent = t.copied;
+      setTimeout(() => { copyBtn.textContent = t.copy; }, 1400);
+    } catch (e) {
+      copyBtn.textContent = t.failed;
+      setTimeout(() => { copyBtn.textContent = t.copy; }, 1400);
+    }
+  });
+
+  clearBtn.addEventListener('click', () => {
+    finalTranscript = '';
+    renderTranscript('');
+    updateCounts();
+  });
+
+  // --- Waveform visualizer (Web Audio API, reacts to actual mic input) ---
+  let audioCtx = null;
+  let analyser = null;
+  let mediaStream = null;
+  let rafId = null;
+  let dataArray = null;
+
+  function resizeCanvas() {
+    const dpr = window.devicePixelRatio || 1;
+    const rect = canvas.getBoundingClientRect();
+    canvas.width = rect.width * dpr;
+    canvas.height = rect.height * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  window.addEventListener('resize', resizeCanvas);
+  resizeCanvas();
+
+  async function startVisualizer() {
+    resizeCanvas();
+    try {
+      mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const source = audioCtx.createMediaStreamSource(mediaStream);
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 128;
+      analyser.smoothingTimeConstant = 0.75;
+      source.connect(analyser);
+      dataArray = new Uint8Array(analyser.frequencyBinCount);
+      drawActive();
+    } catch (e) {
+      drawIdle(true);
+    }
+  }
+
+  function stopVisualizer() {
+    if (rafId) cancelAnimationFrame(rafId);
+    if (mediaStream) {
+      mediaStream.getTracks().forEach(t => t.stop());
+      mediaStream = null;
+    }
+    if (audioCtx) {
+      audioCtx.close().catch(() => {});
+      audioCtx = null;
+    }
+    analyser = null;
+    drawIdle(false);
+  }
+
+  function drawActive() {
+    const w = canvas.getBoundingClientRect().width;
+    const h = canvas.getBoundingClientRect().height;
+    analyser.getByteFrequencyData(dataArray);
+    ctx.clearRect(0, 0, w, h);
+    const barCount = 40;
+    const step = Math.floor(dataArray.length / barCount);
+    const barWidth = w / barCount;
+    for (let i = 0; i < barCount; i++) {
+      let sum = 0;
+      for (let j = 0; j < step; j++) sum += dataArray[i * step + j];
+      const avg = sum / step;
+      const barHeight = Math.max(3, (avg / 255) * h);
+      const x = i * barWidth;
+      const y = (h - barHeight) / 2;
+      const grad = ctx.createLinearGradient(0, y, 0, y + barHeight);
+      grad.addColorStop(0, '#FF6B35');
+      grad.addColorStop(1, '#4FD8E0');
+      ctx.fillStyle = grad;
+      ctx.fillRect(x + 1.5, y, barWidth - 3, barHeight);
+    }
+    rafId = requestAnimationFrame(drawActive);
+  }
+
+  let idleT = 0;
+  function drawIdle(errored) {
+    const w = canvas.getBoundingClientRect().width;
+    const h = canvas.getBoundingClientRect().height;
+    ctx.clearRect(0, 0, w, h);
+    const barCount = 40;
+    const barWidth = w / barCount;
+    ctx.fillStyle = errored ? 'rgba(255,84,112,.35)' : 'rgba(155,148,138,.3)';
+    for (let i = 0; i < barCount; i++) {
+      const wobble = reduceMotion ? 0 : Math.sin(idleT / 12 + i * 0.5) * 2;
+      const barHeight = 3 + Math.max(0, wobble);
+      const x = i * barWidth;
+      const y = (h - barHeight) / 2;
+      ctx.fillRect(x + 1.5, y, barWidth - 3, barHeight);
+    }
+    if (!reduceMotion) {
+      idleT++;
+      rafId = requestAnimationFrame(() => drawIdle(errored));
+    }
+  }
+
+  drawIdle(false);
+})();
+</script>
+
+</body>
+</html>
