@@ -405,13 +405,8 @@
   const statusDot = document.getElementById('statusDot');
   const statusText = document.getElementById('statusText');
   const transcriptDiv = document.getElementById('transcript');
-  // Global variables to hold references, initialized below
-  let wordCountEl, charCountEl;
-
-  // ... (inside script)
-  // Initialize elements
-  wordCountEl = document.getElementById('wordCount');
-  charCountEl = document.getElementById('charCount');
+  const wordCountEl = document.getElementById('wordCount');
+  const charCountEl = document.getElementById('charCount');
   const copyBtn = document.getElementById('copyBtn');
   const clearBtn = document.getElementById('clearBtn');
   const langBtns = document.querySelectorAll('.lang-btn');
@@ -424,54 +419,62 @@
   let currentLang = 'ta-IN';
   let isListening = false;
   let finalTranscript = '';
+  let mediaRecorder = null;
+  let audioChunks = [];
+  let audioStream = null;
 
-  let recognition = null;
-  const SpeechRecognitionAPI = window.SpeechRecognition || window.webkitSpeechRecognition;
-
-  if (!SpeechRecognitionAPI) {
+  // Check for browser support
+  const hasMediaRecorder = !!window.MediaRecorder;
+  
+  if (!hasMediaRecorder) {
     statusText.textContent = 'Unsupported';
     statusDot.classList.add('error');
-    micLabel.textContent = 'Your browser does not support speech recognition.';
+    micLabel.textContent = 'Your browser does not support audio recording.';
     hint.textContent = 'Try the latest Chrome or Edge on desktop or Android.';
     micBtn.disabled = true;
     langBtns.forEach(b => b.disabled = true);
   } else {
-    recognition = new SpeechRecognitionAPI();
-    recognition.continuous = true;
-    recognition.interimResults = true;
-    recognition.lang = currentLang;
 
-    recognition.onstart = () => {
-      isListening = true;
-      micBtn.classList.add('listening');
-      micWrap.classList.add('listening');
-      micBtn.setAttribute('aria-pressed', 'true');
-      const t = translations[currentLang] || translations['en-US'];
-      micBtn.setAttribute('aria-label', t.stopListening || 'Stop listening');
-      micLabel.textContent = t.micListening;
-      statusText.textContent = t.statusLive;
-      statusDot.classList.remove('error');
-      statusDot.classList.add('live');
-      langBtns.forEach(b => b.disabled = true);
-      startVisualizer();
+    // Event handlers for recording
+    const handleStart = async () => {
+      try {
+        audioChunks = [];
+        audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaRecorder = new MediaRecorder(audioStream);
+        mediaRecorder.ondataavailable = (e) => audioChunks.push(e.data);
+        mediaRecorder.onstop = sendAudioToBackend;
+        mediaRecorder.start();
+
+        isListening = true;
+        micBtn.classList.add('listening');
+        micWrap.classList.add('listening');
+        micBtn.setAttribute('aria-pressed', 'true');
+        const t = translations[currentLang] || translations['en-US'];
+        micBtn.setAttribute('aria-label', t.stopListening || 'Stop listening');
+        micLabel.textContent = t.micListening;
+        statusText.textContent = t.statusLive;
+        statusDot.classList.remove('error');
+        statusDot.classList.add('live');
+        langBtns.forEach(b => b.disabled = true);
+        startVisualizer();
+      } catch (e) {
+        const t = translations[currentLang] || translations['en-US'];
+        statusText.textContent = t.statusError;
+        statusDot.classList.remove('live');
+        statusDot.classList.add('error');
+        micLabel.textContent = t.errMicDenied || 'Microphone access denied.';
+      }
     };
 
-    recognition.onerror = (event) => {
-      const t = translations[currentLang] || translations['en-US'];
-      const messages = {
-        'not-allowed': t.errMicDenied || 'Microphone access denied.',
-        'no-speech': t.errNoSpeech || 'No speech detected.',
-        'audio-capture': t.errNoMic || 'No microphone found.',
-        'network': t.errNetwork || 'Network issue.'
-      };
-      statusText.textContent = t.statusError;
-      statusDot.classList.remove('live');
-      statusDot.classList.add('error');
-      micLabel.textContent = messages[event.error] || ('Error: ' + event.error);
-    };
-
-    recognition.onend = () => {
+    const handleStop = () => {
       isListening = false;
+      if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+        mediaRecorder.stop();
+      }
+      if (audioStream) {
+        audioStream.getTracks().forEach(track => track.stop());
+      }
+
       micBtn.classList.remove('listening');
       micWrap.classList.remove('listening');
       micBtn.setAttribute('aria-pressed', 'false');
@@ -484,30 +487,34 @@
       stopVisualizer();
     };
 
-    recognition.onresult = (event) => {
-      let interimTranscript = '';
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const chunk = event.results[i][0].transcript;
-        if (event.results[i].isFinal) {
-          finalTranscript += chunk + ' ';
-        } else {
-          interimTranscript += chunk;
+    async function sendAudioToBackend() {
+      if (audioChunks.length === 0) return;
+
+      const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
+      const formData = new FormData();
+      formData.append('audio', audioBlob, 'audio.webm');
+
+      try {
+        const response = await fetch('/transcribe', {
+          method: 'POST',
+          body: formData
+        });
+        const result = await response.json();
+        if (result.text) {
+          finalTranscript += result.text + ' ';
+          renderTranscript('');
+          updateCounts();
         }
+      } catch (e) {
+        console.error('Transcription error:', e);
       }
-      renderTranscript(interimTranscript);
-      updateCounts();
-    };
+    }
 
     micBtn.addEventListener('click', () => {
       if (isListening) {
-        recognition.stop();
+        handleStop();
       } else {
-        recognition.lang = currentLang;
-        // Removed: finalTranscript = ''; (Keep text preserved)
-        statusDot.classList.remove('error');
-        try {
-          recognition.start();
-        } catch (e) { /* already started */ }
+        handleStart();
       }
     });
   }

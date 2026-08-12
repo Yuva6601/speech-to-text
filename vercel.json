@@ -1,0 +1,8 @@
+{
+  "buildCommand": "pip install -r requirements.txt",
+  "outputDirectory": ".",
+  "installCommand": "pip install -r requirements.txt",
+  "env": {
+    "PYTHONPATH": "/var/task"
+  }
+}
