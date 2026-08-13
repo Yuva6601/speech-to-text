@@ -375,8 +375,8 @@
   </div>
 
   <div class="langs" role="group" aria-label="Recognition language">
-    <button class="lang-btn active" data-lang="ta-IN" type="button" aria-pressed="true">தமிழ்</button>
-    <button class="lang-btn" data-lang="en-US" type="button" aria-pressed="false">English</button>
+    <button class="lang-btn" data-lang="ta-IN" type="button" aria-pressed="false">தமிழ்</button>
+    <button class="lang-btn active" data-lang="en-US" type="button" aria-pressed="true">English</button>
     <button class="lang-btn" data-lang="hi-IN" type="button" aria-pressed="false">हिन्दी</button>
   </div>
 
@@ -416,47 +416,97 @@
 
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  let currentLang = 'ta-IN';
+  let currentLang = 'en-US';
   let isListening = false;
   let finalTranscript = '';
-  let mediaRecorder = null;
-  let audioChunks = [];
+  let interimTranscript = '';
   let audioStream = null;
+  let recognition = null;
 
-  // Check for browser support
-  const hasMediaRecorder = !!window.MediaRecorder;
-  
-  if (!hasMediaRecorder) {
+  const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+  if (!SpeechRecognitionCtor) {
     statusText.textContent = 'Unsupported';
     statusDot.classList.add('error');
-    micLabel.textContent = 'Your browser does not support audio recording.';
+    micLabel.textContent = 'This browser does not support live speech recognition.';
     hint.textContent = 'Try the latest Chrome or Edge on desktop or Android.';
     micBtn.disabled = true;
     langBtns.forEach(b => b.disabled = true);
   } else {
+    function startSpeechRecognition() {
+      const recognitionInstance = new SpeechRecognitionCtor();
+      recognition = recognitionInstance;
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.lang = currentLang;
+      recognition.maxAlternatives = 1;
 
-    // Event handlers for recording
+      recognition.onstart = () => {
+        const t = translations[currentLang] || translations['en-US'];
+        statusText.textContent = t.statusLive;
+        statusDot.classList.remove('error');
+        statusDot.classList.add('live');
+        micLabel.textContent = t.micListening;
+      };
+
+      recognition.onresult = (event) => {
+        let newInterim = '';
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const transcript = event.results[i][0].transcript;
+          if (event.results[i].isFinal) {
+            finalTranscript += transcript.trim() + ' ';
+          } else {
+            newInterim += transcript;
+          }
+        }
+
+        interimTranscript = newInterim;
+        renderTranscript(interimTranscript);
+        updateCounts();
+      };
+
+      recognition.onerror = (event) => {
+        const t = translations[currentLang] || translations['en-US'];
+        statusText.textContent = t.statusError;
+        statusDot.classList.remove('live');
+        statusDot.classList.add('error');
+        micLabel.textContent = event.error === 'not-allowed'
+          ? (t.errMicDenied || 'Microphone access denied.')
+          : (t.errNoSpeech || 'No speech detected. Try again.');
+      };
+
+      recognition.onend = () => {
+        if (isListening) {
+          try {
+            recognition.start();
+          } catch (e) {
+            // Ignore restart errors while the browser resets the speech engine.
+          }
+        } else {
+          statusText.textContent = (translations[currentLang] || translations['en-US']).statusIdle;
+          statusDot.classList.remove('live', 'error');
+        }
+      };
+
+      try {
+        recognition.start();
+      } catch (e) {
+        // Some browsers throw if recognition is started twice too quickly.
+      }
+    }
+
     const handleStart = async () => {
       try {
-        audioChunks = [];
         audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        mediaRecorder = new MediaRecorder(audioStream);
-        mediaRecorder.ondataavailable = (e) => audioChunks.push(e.data);
-        mediaRecorder.onstop = sendAudioToBackend;
-        mediaRecorder.start();
-
         isListening = true;
         micBtn.classList.add('listening');
         micWrap.classList.add('listening');
         micBtn.setAttribute('aria-pressed', 'true');
         const t = translations[currentLang] || translations['en-US'];
         micBtn.setAttribute('aria-label', t.stopListening || 'Stop listening');
-        micLabel.textContent = t.micListening;
-        statusText.textContent = t.statusLive;
-        statusDot.classList.remove('error');
-        statusDot.classList.add('live');
         langBtns.forEach(b => b.disabled = true);
         startVisualizer();
+        startSpeechRecognition();
       } catch (e) {
         const t = translations[currentLang] || translations['en-US'];
         statusText.textContent = t.statusError;
@@ -468,11 +518,13 @@
 
     const handleStop = () => {
       isListening = false;
-      if (mediaRecorder && mediaRecorder.state !== 'inactive') {
-        mediaRecorder.stop();
+
+      if (recognition) {
+        recognition.stop();
       }
       if (audioStream) {
         audioStream.getTracks().forEach(track => track.stop());
+        audioStream = null;
       }
 
       micBtn.classList.remove('listening');
@@ -485,30 +537,9 @@
       micLabel.textContent = t.micIdle;
       langBtns.forEach(b => b.disabled = false);
       stopVisualizer();
+      renderTranscript('');
+      updateCounts();
     };
-
-    async function sendAudioToBackend() {
-      if (audioChunks.length === 0) return;
-
-      const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
-      const formData = new FormData();
-      formData.append('audio', audioBlob, 'audio.webm');
-
-      try {
-        const response = await fetch('/transcribe', {
-          method: 'POST',
-          body: formData
-        });
-        const result = await response.json();
-        if (result.text) {
-          finalTranscript += result.text + ' ';
-          renderTranscript('');
-          updateCounts();
-        }
-      } catch (e) {
-        console.error('Transcription error:', e);
-      }
-    }
 
     micBtn.addEventListener('click', () => {
       if (isListening) {
@@ -651,7 +682,7 @@
   langBtns.forEach(btn => {
     btn.addEventListener('click', () => {
       if (currentLang === btn.dataset.lang) return;
-      
+
       currentLang = btn.dataset.lang;
       langBtns.forEach(b => {
         b.classList.remove('active');
@@ -660,28 +691,26 @@
       btn.classList.add('active');
       btn.setAttribute('aria-pressed', 'true');
 
-      // Update the UI labels
-      updateUILanguage(currentLang);
-
-      if (isListening) {
-        recognition.stop();
-        setTimeout(() => {
-          if (!isListening) {
-            recognition.lang = currentLang;
-            recognition.start();
-          }
-        }, 300);
+      if (recognition) {
+        recognition.lang = currentLang;
       }
+
+      updateUILanguage(currentLang);
     });
   });
 
-  // Set initial language on load based on active button in HTML
+  // Set initial language on load, defaulting to English so refreshes keep the same language.
   window.addEventListener('DOMContentLoaded', () => {
     const activeBtn = document.querySelector('.lang-btn.active');
     if (activeBtn) {
       currentLang = activeBtn.dataset.lang;
     } else {
-      currentLang = 'ta-IN';
+      currentLang = 'en-US';
+      const enBtn = document.querySelector('[data-lang="en-US"]');
+      if (enBtn) {
+        enBtn.classList.add('active');
+        enBtn.setAttribute('aria-pressed', 'true');
+      }
     }
     updateUILanguage(currentLang);
   });

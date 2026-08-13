@@ -18,6 +18,11 @@ This is a Python-based Speech to Text application.
    pip install -r requirements.txt
    ```
 
+4. Install FFmpeg (required for `pydub` and `ffprobe`):
+   ```bash
+   brew install ffmpeg
+   ```
+
 ## Usage
 
 Run the main script:
